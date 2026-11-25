@@ -1,6 +1,5 @@
-
 // ===================================
-// 1. RÉCUPÉRER LES ÉLÉMENTS HTML
+// 1. ELEMENTS HTML
 // ===================================
 
 const taskForm = document.getElementById("taskForm");
@@ -10,85 +9,167 @@ const taskList = document.getElementById("taskList");
 const searchInput = document.getElementById("searchInput");
 const sortSelect = document.getElementById("sortSelect");
 
-// ===================================
-// 2. INITIALISER LES TÂCHES
-// ===================================
+const API_URL = "http://localhost:5000/api/tasks";
 
-const initialTasks = [
-    { id: 1, title: "Préparer la présentation du projet", category: "Travail", completed: false, date: new Date().toISOString() },
-    { id: 2, title: "Faire 30 minutes de lecture", category: "Personnel", completed: false, date: new Date().toISOString() },
-    { id: 3, title: "Planifier les objectifs de la semaine", category: "Travail", completed: false, date: new Date().toISOString() },
-    { id: 4, title: "Réserver un cours de yoga", category: "Personnel", completed: false, date: new Date().toISOString() },
-    { id: 5, title: "Envoyer le compte rendu de réunion", category: "Travail", completed: true, date: new Date().toISOString() },
-    { id: 6, title: "Ranger mon espace de travail", category: "Personnel", completed: true, date: new Date().toISOString() }
-];
-
-let tasks = JSON.parse(localStorage.getItem("tasks")) || initialTasks;
+let tasks = [];
 let currentFilter = "all";
 
-// Sauvegarder les tâches
-function saveTasks() {
-    localStorage.setItem("tasks", JSON.stringify(tasks));
+// Métadonnées locales pour conserver catégorie et date
+let taskMetadata = JSON.parse(localStorage.getItem("taskMetadata")) || {};
+
+function saveMetadata() {
+    localStorage.setItem("taskMetadata", JSON.stringify(taskMetadata));
 }
 
 // ===================================
-// 3. AJOUTER UNE TÂCHE
+// 2. CHARGER LES TACHES DE L'API
 // ===================================
 
-taskForm.addEventListener("submit", function(event) {
+async function loadTasks() {
+    try {
+        const response = await fetch(API_URL);
+
+        if (!response.ok) {
+            throw new Error("Erreur lors du chargement des tâches");
+        }
+
+        const data = await response.json();
+
+        tasks = data.map(task => {
+            const id = task._id;
+
+            return {
+                id: id,
+                title: task.title,
+                completed: task.completed,
+                category: taskMetadata[id]?.category || "Travail",
+                date: taskMetadata[id]?.date || new Date().toISOString()
+            };
+        });
+
+        updateActiveFilters();
+        renderTasks();
+
+    } catch (error) {
+        taskList.innerHTML = "";
+
+        const message = document.createElement("li");
+        message.className = "empty-message";
+        message.textContent = "Impossible de contacter le serveur.";
+
+        taskList.appendChild(message);
+
+        console.error(error);
+    }
+}
+
+// ===================================
+// 3. AJOUTER UNE TACHE
+// ===================================
+
+taskForm.addEventListener("submit", async function(event) {
     event.preventDefault();
 
     const title = taskInput.value.trim();
 
     if (!title) return;
 
-    const newTask = {
-        id: Date.now(),
-        title: title,
-        category: categoryInput.value,
-        completed: false,
-        date: new Date().toISOString()
-    };
+    try {
+        const response = await fetch(API_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                title: title,
+                description: "",
+                completed: false
+            })
+        });
 
-    tasks.unshift(newTask);
+        if (!response.ok) {
+            throw new Error("Erreur lors de l'ajout");
+        }
 
-    saveTasks();
-    taskInput.value = "";
+        const newTask = await response.json();
 
-    currentFilter = "all";
-    updateActiveFilters();
-    renderTasks();
+        taskMetadata[newTask._id] = {
+            category: categoryInput.value,
+            date: new Date().toISOString()
+        };
+
+        saveMetadata();
+
+        taskInput.value = "";
+        currentFilter = "all";
+
+        await loadTasks();
+
+    } catch (error) {
+        alert("Impossible d'ajouter la tâche.");
+        console.error(error);
+    }
 });
 
 // ===================================
-// 4. TERMINER UNE TÂCHE
+// 4. TERMINER UNE TACHE
 // ===================================
 
-function toggleTask(id) {
-    tasks = tasks.map(task => {
-        if (task.id === id) {
-            return { ...task, completed: !task.completed };
+async function toggleTask(id) {
+    const task = tasks.find(t => t.id === id);
+
+    if (!task) return;
+
+    try {
+        const response = await fetch(`${API_URL}/${id}`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                completed: !task.completed
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error("Erreur lors de la modification");
         }
-        return task;
-    });
 
-    saveTasks();
-    renderTasks();
+        await loadTasks();
+
+    } catch (error) {
+        alert("Impossible de modifier la tâche.");
+        console.error(error);
+    }
 }
 
 // ===================================
-// 5. SUPPRIMER UNE TÂCHE
+// 5. SUPPRIMER UNE TACHE
 // ===================================
 
-function deleteTask(id) {
-    tasks = tasks.filter(task => task.id !== id);
+async function deleteTask(id) {
+    try {
+        const response = await fetch(`${API_URL}/${id}`, {
+            method: "DELETE"
+        });
 
-    saveTasks();
-    renderTasks();
+        if (!response.ok) {
+            throw new Error("Erreur lors de la suppression");
+        }
+
+        delete taskMetadata[id];
+        saveMetadata();
+
+        await loadTasks();
+
+    } catch (error) {
+        alert("Impossible de supprimer la tâche.");
+        console.error(error);
+    }
 }
 
 // ===================================
-// 6. AFFICHER LES TÂCHES
+// 6. AFFICHER LES TACHES
 // ===================================
 
 function renderTasks() {
@@ -109,11 +190,14 @@ function renderTasks() {
         return matchesSearch && matchesFilter;
     });
 
-    // Tri des tâches
     if (sortSelect.value === "newest") {
-        filteredTasks.sort((a, b) => b.id - a.id);
+        filteredTasks.sort((a, b) =>
+            new Date(b.date) - new Date(a.date)
+        );
     } else {
-        filteredTasks.sort((a, b) => a.id - b.id);
+        filteredTasks.sort((a, b) =>
+            new Date(a.date) - new Date(b.date)
+        );
     }
 
     if (filteredTasks.length === 0) {
@@ -150,7 +234,7 @@ function renderTasks() {
 
         const deleteButton = document.createElement("button");
         deleteButton.className = "delete-button";
-        deleteButton.textContent = "♜";
+        deleteButton.textContent = "✖";
         deleteButton.title = "Supprimer cette tâche";
         deleteButton.setAttribute("aria-label", "Supprimer " + task.title);
 
@@ -166,7 +250,7 @@ function renderTasks() {
 }
 
 // ===================================
-// 7. METTRE À JOUR LES STATISTIQUES
+// 7. STATISTIQUES
 // ===================================
 
 function updateStatistics() {
@@ -204,7 +288,7 @@ function updateStatistics() {
 }
 
 // ===================================
-// 8. FILTRER LES TÂCHES
+// 8. FILTRES
 // ===================================
 
 function updateActiveFilters() {
@@ -241,7 +325,7 @@ searchInput.addEventListener("input", renderTasks);
 sortSelect.addEventListener("change", renderTasks);
 
 // ===================================
-// 10. AFFICHER LA DATE
+// 10. DATE
 // ===================================
 
 const today = new Date();
@@ -254,9 +338,8 @@ document.getElementById("currentDate").textContent =
     });
 
 // ===================================
-// 11. LANCER L'APPLICATION
+// 11. LANCEMENT
 // ===================================
 
-saveTasks();
 updateActiveFilters();
-renderTasks();
+loadTasks();
